@@ -241,11 +241,14 @@ final class SyncEngine: ObservableObject {
             return false
         }
 
-        let isFirstSync = lastSyncedAt <= Date(timeIntervalSince1970: 1)
-        let assets = isFirstSync
-            ? PhotoLibrary.latestImages(limit: Self.maxPerSync)
-            : PhotoLibrary.newImages(after: lastSyncedAt, limit: Self.maxPerSync)
-        let fresh = assets.filter { !sentSet.contains($0.localIdentifier) }
+        // 永远只看「最近 80 张」这个窗口，再从中挑没推过的。
+        // 这样即使重装 App 保留了旧记录、lastSyncedAt 停在很久以前，也不会把整个相册倒上电脑。
+        let window = PhotoLibrary.latestImages(limit: Self.maxPerSync)
+        let fresh = window.filter { asset in
+            guard !sentSet.contains(asset.localIdentifier) else { return false }
+            guard let created = asset.creationDate else { return true }
+            return created > lastSyncedAt
+        }
         pendingCount = fresh.count
 
         guard !fresh.isEmpty else {
