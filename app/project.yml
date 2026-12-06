@@ -1,0 +1,36 @@
+name: PhotoBridge
+options:
+  bundleIdPrefix: com.aojiuchuan
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    DEAD_CODE_STRIPPING: YES
+    SWIFT_OPTIMIZATION_LEVEL: "-O"
+
+targets:
+  PhotoBridge:
+    type: application
+    platform: iOS
+    sources:
+      - path: PhotoBridge/Sources
+      - path: PhotoBridge/Resources/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aojiuchuan.photobridge
+        PRODUCT_NAME: PhotoBridge
+        INFOPLIST_FILE: PhotoBridge/Resources/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGNING_ALLOWED: NO
+        SUPPORTS_MACCATALYST: NO
+        GENERATE_INFOPLIST_FILE: NO

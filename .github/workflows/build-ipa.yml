@@ -1,0 +1,58 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build PhotoBridge
+    runs-on: macos-14
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: app
+        run: xcodegen generate
+
+      - name: Archive (unsigned)
+        working-directory: app
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project PhotoBridge.xcodeproj \
+            -scheme PhotoBridge \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/PhotoBridge.xcarchive \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            -quiet
+
+      - name: Package IPA
+        working-directory: app
+        run: |
+          mkdir -p build/Payload
+          cp -R build/PhotoBridge.xcarchive/Products/Applications/PhotoBridge.app build/Payload/
+          cd build
+          zip -qry PhotoBridge.ipa Payload
+          ls -lh PhotoBridge.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhotoBridge-ipa
+          path: app/build/PhotoBridge.ipa
+          if-no-files-found: error
+          retention-days: 30

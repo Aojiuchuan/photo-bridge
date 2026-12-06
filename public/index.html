@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>照片桥 · 电脑看板</title>
+<meta name="theme-color" content="#07080b" />
+<link rel="icon" href="/icon-192.png" />
+<link rel="stylesheet" href="/viewer.css" />
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <div class="brand-text">
+      <h1>照片桥</h1>
+      <p>iPad → 电脑 · 只在内存里，不落盘</p>
+    </div>
+  </div>
+
+  <div class="status" id="status" data-state="connecting">
+    <span class="dot"></span>
+    <span id="statusText">连接中…</span>
+  </div>
+
+  <div class="stats" id="stats">0 张 · 0 MB</div>
+
+  <div class="actions">
+    <button class="btn on" id="btnFollow" title="有新照片时自动切到最新一张">自动跟随</button>
+    <button class="btn" id="btnGrid" title="网格视图 (G)">网格</button>
+    <button class="btn" id="btnSlide" title="幻灯片 (Space)">幻灯片</button>
+    <button class="btn" id="btnFull" title="全屏 (F)">全屏</button>
+    <button class="btn accent" id="btnConnect" title="连接 iPad">连接 iPad</button>
+    <button class="btn ghost" id="btnClear" title="清空内存">清空</button>
+  </div>
+</header>
+
+<main class="stage" id="stage">
+  <div class="empty" id="empty">
+    <div class="empty-card">
+      <div class="empty-head">
+        <span class="eyebrow">等待 iPad 推送</span>
+        <h2>用「照片桥」App 扫这个码</h2>
+        <p class="sub">同一个 Wi-Fi 下扫一次就记住这台电脑，之后新照片自动出现在这块屏幕上。</p>
+      </div>
+      <div class="qr-wrap">
+        <img id="qrImg" alt="电脑地址二维码" />
+      </div>
+      <button class="url-pill" id="urlPill" title="点击复制">
+        <span class="mono" id="urlText">http://…</span>
+        <span class="copy">复制</span>
+      </button>
+      <ol class="steps">
+        <li><b>1</b><span>把「照片桥」装到 iPad（iLoader 签名安装）</span></li>
+        <li><b>2</b><span>打开 App 点「扫描二维码」扫上面这个码</span></li>
+        <li><b>3</b><span>拍完照回到 App —— 这块屏幕立刻出现</span></li>
+      </ol>
+      <div class="empty-foot">
+        <span class="lock" aria-hidden="true">●</span>
+        照片只活在内存里：关掉服务就全消失，电脑磁盘上不会留下文件。
+        <button class="link" id="btnAuto">看安装 / 连接步骤 →</button>
+      </div>
+    </div>
+  </div>
+
+  <figure class="frame" id="frame" hidden>
+    <img id="photo" alt="" draggable="false" />
+    <div class="spinner" id="spinner" hidden><span></span></div>
+    <figcaption class="cap" id="cap">
+      <span class="cap-name" id="capName">—</span>
+      <span class="cap-meta" id="capMeta"></span>
+    </figcaption>
+    <div class="counter" id="counter">1 / 1</div>
+  </figure>
+
+  <button class="nav prev" id="btnPrev" aria-label="上一张">‹</button>
+  <button class="nav next" id="btnNext" aria-label="下一张">›</button>
+  <button class="jump-latest" id="btnLatest" hidden>有新照片 · 回到最新</button>
+  <div class="zoom-badge" id="zoomBadge" hidden></div>
+</main>
+
+<section class="filmstrip" id="filmstrip">
+  <div class="strip" id="strip"></div>
+</section>
+
+<div class="grid-overlay" id="gridOverlay" hidden>
+  <div class="grid-head">
+    <div>
+      <h3>全部照片 <span id="gridCount" class="muted"></span></h3>
+      <p class="muted small">点击任意一张查看</p>
+    </div>
+    <button class="btn" id="btnGridClose">关闭</button>
+  </div>
+  <div class="grid-body" id="gridBody"></div>
+</div>
+
+<div class="modal" id="connectModal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <button class="modal-close" id="btnModalClose" aria-label="关闭">×</button>
+    <h3 id="modalTitle">把 iPad 接上来</h3>
+    <p class="muted">iPad 与电脑必须在同一个 Wi-Fi。App 只需要扫一次码，以后地址都记在它自己身上。</p>
+
+    <div class="connect-grid">
+      <div class="qr-wrap small"><img id="modalQr" alt="电脑地址二维码" /></div>
+      <div class="connect-info">
+        <div class="field">
+          <label>电脑地址（App 里填这个）</label>
+          <button class="url-pill" id="modalUrlPill"><span class="mono" id="modalUrl">…</span><span class="copy">复制</span></button>
+        </div>
+        <div class="field">
+          <label>接收接口（备用：快捷指令 POST）</label>
+          <button class="url-pill" id="shortcutPill"><span class="mono" id="shortcutUrl">…</span><span class="copy">复制</span></button>
+        </div>
+      </div>
+    </div>
+
+    <details class="auto-block" open>
+      <summary>安装「照片桥」App（Windows 也能装）</summary>
+      <ol class="auto-steps">
+        <li>拿到 <b>PhotoBridge.ipa</b>（用本仓库的 GitHub Actions 构建，产物在 Actions 的 Artifacts 里）。</li>
+        <li>iPad 插上电脑，打开 <b>iLoader</b> → 登录你的 Apple ID → 选「导入 IPA」→ 选这个文件。</li>
+        <li>iPhone/iPad 上信任开发者证书（设置 → 通用 → VPN 与设备管理）。</li>
+        <li>打开 App：允许<b>照片</b> → 允许<b>本地网络</b> → 点「扫描二维码」扫左边的码。</li>
+        <li>免费 Apple ID 签的 App <b>7 天过期</b>，到期在 iLoader 里重新签一次（照片不会丢）。</li>
+      </ol>
+      <p class="muted small">iOS 不允许 App 常驻后台：同步发生在打开 App、切回前台，以及系统给的后台刷新时机（大约 15 分钟一次，由系统决定）。</p>
+    </details>
+
+    <details class="auto-block">
+      <summary>App 还没装好？先用快捷指令推送（同一接口）</summary>
+      <ol class="auto-steps">
+        <li>快捷指令 → 自动化 → <b>+</b> → 无线局域网 → 选家里 Wi-Fi → <b>立即运行</b>。</li>
+        <li>添加 <b>获取最新照片</b>（数量 10）→ <b>重复每一个</b> → <b>转换图像</b>(JPEG) → <b>获取 URL 内容</b>。</li>
+        <li>URL 填上面的「接收接口」，方法 <b>POST</b>，请求主体选 <b>文件</b> = 重复项目。</li>
+        <li>重复推送的同一张会被服务端识别并跳过，不会刷屏。</li>
+      </ol>
+    </details>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="/viewer.js" type="module"></script>
+</body>
+</html>

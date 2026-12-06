@@ -1,0 +1,8 @@
+node_modules/
+app/build/
+app/PhotoBridge.xcodeproj/
+*.xcarchive
+*.ipa
+.DS_Store
+Thumbs.db
+*.log
