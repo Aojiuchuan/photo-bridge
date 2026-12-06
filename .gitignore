@@ -8,3 +8,5 @@ Thumbs.db
 *.log
 *.zip
 
+tools/gh-login.ps1
+
