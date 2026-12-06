@@ -10,6 +10,8 @@ iPad（照片桥 App）  ──HTTP/局域网──▶  电脑上的接收服务
 - **iPad 端**：原生 SwiftUI App。读相册 → 只挑新照片 → 压成 JPEG → 直接 POST 给电脑。
 - **电脑端**：网页看板。Node 服务把收到的字节留在内存里，浏览器用 blob URL 显示，`no-store` 禁止落盘；关掉服务，内存里的照片随之消失。
 
+![电脑看板](docs/board.png)
+
 ---
 
 ## 1. 电脑端
@@ -48,6 +50,8 @@ GitHub 上有现成的 macOS 编译流水线（`.github/workflows/build-ipa.yml`
 3. 在这次运行的 **Artifacts** 里下载 `PhotoBridge-ipa` → 解压得到 `PhotoBridge.ipa`。
 
 > 为什么不在 Windows 上直接编译：iOS 的 `.app` 必须是 arm64 + iOS SDK 的产物，只有 macOS 的 Xcode 能做。所以这里把编译丢给 Actions 的 macOS 机器，签名交给你机器上的 iLoader。
+>
+> 仓库已经建好并且编译过一次：<https://github.com/Aojiuchuan/photo-bridge> ，产物就在本目录的 `PhotoBridge.ipa`（未签名，约 200 KB，arm64）。
 
 ### 2.2 装到 iPad
 

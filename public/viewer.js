@@ -237,6 +237,8 @@ function showEmpty() {
   el.spinner.hidden = true;
   el.btnPrev.disabled = true;
   el.btnNext.disabled = true;
+  el.btnPrev.hidden = true;
+  el.btnNext.hidden = true;
   el.photo.removeAttribute('src');
   el.photo.classList.remove('ready');
   state.currentId = null;
@@ -323,6 +325,8 @@ function show(index, options = {}) {
 
   el.btnPrev.disabled = target === 0;
   el.btnNext.disabled = target === state.items.length - 1;
+  el.btnPrev.hidden = false;
+  el.btnNext.hidden = false;
   el.btnLatest.hidden = true;
   updateCounter();
   updateActiveThumb();
