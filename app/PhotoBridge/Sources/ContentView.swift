@@ -287,7 +287,7 @@ struct ContentView: View {
             Image(systemName: "lock.shield.fill")
                 .font(.system(size: 10))
                 .foregroundStyle(Theme.ok)
-            Text("只走局域网 · 电脑端只在内存里显示，不落地成文件")
+            Text("只走局域网 · 电脑端只留最近 80 张，关掉看板即清空缓存")
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.dim)
         }

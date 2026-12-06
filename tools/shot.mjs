@@ -144,6 +144,14 @@ try {
   console.log('WROTE', out);
 } finally {
   try {
+    if (ws && ws.readyState === 1) {
+      ws.send(JSON.stringify({ id: 999999, method: 'Browser.close', params: {} }));
+      await sleep(300);
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
     ws?.close();
   } catch {
     /* ignore */

@@ -8,7 +8,8 @@
 import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
-import { readFile, stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { readFile, stat, rm, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { PhotoStore, meta } from './lib/store.js';
@@ -17,7 +18,7 @@ import { makeIcon } from './lib/png.js';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const MAX_UPLOAD = 80 * 1024 * 1024;
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 const argv = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -31,9 +32,23 @@ const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
 
 const PORT = num(process.env.PORT ?? arg('port', 8787), 8787);
 const HOST = arg('host', '0.0.0.0');
+
+/** 缓存目录：默认在 C 盘的 AppData\Local 下，随时可删。 */
+function defaultCacheDir() {
+  const base =
+    process.env.LOCALAPPDATA ||
+    process.env.XDG_CACHE_HOME ||
+    path.join(os.homedir(), '.cache');
+  return path.join(base, 'PhotoBridge', 'cache');
+}
+
+const CACHE_DIR = path.resolve(process.env.PHOTO_BRIDGE_CACHE ?? arg('cache-dir', defaultCacheDir()));
+const CLEAR_DELAY = num(process.env.CLEAR_DELAY ?? arg('clear-delay', 8000), 8000);
+
 const store = new PhotoStore({
-  maxItems: num(process.env.MAX_ITEMS ?? arg('max-items', 400), 400),
-  maxBytes: num(process.env.MAX_BYTES ?? arg('max-bytes', 400 * 1024 * 1024), 400 * 1024 * 1024),
+  dir: CACHE_DIR,
+  maxItems: num(process.env.MAX_ITEMS ?? arg('max-items', 80), 80),
+  maxBytes: num(process.env.MAX_BYTES ?? arg('max-bytes', 800 * 1024 * 1024), 800 * 1024 * 1024),
 });
 
 /* ------------------------------------------------------------------ network */
@@ -71,6 +86,55 @@ function broadcast(event, data) {
 }
 
 const viewerCount = () => viewers.size;
+
+let wipeTimer = null;
+let watched = false; // 这一轮缓存是否被看板看过（决定僵尸连接能不能被兜底清掉）
+let lastViewerSeen = 0;
+
+/** 最后一个看板关掉后，等一小会儿（容忍刷新/断线重连）再把缓存目录清空。 */
+function scheduleWipe() {
+  cancelWipe();
+  wipeTimer = setTimeout(async () => {
+    wipeTimer = null;
+    if (viewers.size > 0) return;
+    const cleared = await store.clear();
+    watched = false;
+    if (cleared) console.log(`  × 看板全部关闭，已清除 ${cleared} 张缓存（${store.dir}）`);
+  }, CLEAR_DELAY);
+}
+
+function cancelWipe() {
+  if (wipeTimer) {
+    clearTimeout(wipeTimer);
+    wipeTimer = null;
+  }
+}
+
+function dropViewer(res) {
+  if (!viewers.has(res)) return;
+  viewers.delete(res);
+  broadcast('viewers', { count: viewerCount() });
+  if (viewers.size === 0) scheduleWipe();
+}
+
+// 兜底：浏览器被强杀时 TCP 可能半天不关，靠心跳和空闲扫描把缓存清掉。
+setInterval(() => {
+  if (viewers.size > 0) {
+    lastViewerSeen = Date.now();
+    watched = true;
+    return;
+  }
+  if (!watched) return;
+  if (Date.now() - lastViewerSeen < 45_000) return;
+  if (!store.count) {
+    watched = false;
+    return;
+  }
+  store.clear().then((cleared) => {
+    watched = false;
+    if (cleared) console.log(`  × 看板长时间无连接，已清除 ${cleared} 张缓存`);
+  });
+}, 15_000).unref();
 
 /* ------------------------------------------------------------------- utils */
 
@@ -198,7 +262,7 @@ async function handleUpload(req, res, url) {
 
   let result;
   try {
-    result = store.add({
+    result = await store.add({
       name,
       mime,
       buffer: full,
@@ -271,20 +335,29 @@ const server = http.createServer(async (req, res) => {
       res.write(`retry: 2000\n\n`);
       res.write(`event: snapshot\ndata: ${JSON.stringify({ items: store.list(), stats: store.stats(), viewers: viewerCount() })}\n\n`);
       viewers.add(res);
+      cancelWipe();
+      watched = true;
+      lastViewerSeen = Date.now();
+      res.socket?.setKeepAlive(true, 10_000);
       broadcast('viewers', { count: viewerCount() });
 
       const beat = setInterval(() => {
+        if (res.destroyed || res.writableEnded) {
+          clearInterval(beat);
+          dropViewer(res);
+          return;
+        }
         try {
           res.write(`: ping ${Date.now()}\n\n`);
         } catch {
-          /* ignore */
+          clearInterval(beat);
+          dropViewer(res);
         }
       }, 15000);
 
       req.on('close', () => {
         clearInterval(beat);
-        viewers.delete(res);
-        broadcast('viewers', { count: viewerCount() });
+        dropViewer(res);
       });
       return;
     }
@@ -308,6 +381,8 @@ const server = http.createServer(async (req, res) => {
         stats: store.stats(),
         viewers: viewerCount(),
         startedAt: store.startedAt,
+        cacheDir: store.dir,
+        clearDelay: CLEAR_DELAY,
       });
     }
 
@@ -316,9 +391,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/photos' && method === 'DELETE') {
-      const n = store.clear();
+      const n = await store.clear();
       broadcast('clear', { count: n });
-      console.log(`  × 已清空 ${n} 张（仅内存）`);
+      console.log(`  × 已清空 ${n} 张缓存`);
       return json(res, 200, { ok: true, cleared: n });
     }
 
@@ -327,25 +402,33 @@ const server = http.createServer(async (req, res) => {
       const id = photoMatch[1];
       const kind = photoMatch[2];
       const rec = store.get(id);
-      if (!rec) return text(res, 404, '照片已不在内存里（可能已被回收）');
+      if (!rec) return text(res, 404, '照片已不在缓存里（可能已被回收）');
 
       if (method === 'DELETE' && !kind) {
-        store.remove(id);
+        await store.remove(id);
         broadcast('remove', { id });
         return json(res, 200, { ok: true });
       }
 
-      const useThumb = kind === '/thumb' && rec.thumb;
-      const buf = useThumb ? rec.thumb : rec.buffer;
+      const useThumb = kind === '/thumb' && rec.thumbFile;
+      const file = useThumb ? rec.thumbFile : rec.file;
       const type = useThumb ? rec.thumbMime || 'image/jpeg' : rec.mime;
+      const info = await stat(file).catch(() => null);
+      if (!info) return text(res, 404, '缓存文件已经不在了');
+
       res.writeHead(200, {
         'Content-Type': type,
-        'Content-Length': buf.length,
+        'Content-Length': info.size,
         'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
         'Content-Disposition': `inline; filename="${encodeURIComponent(rec.name)}"`,
         'X-Photo-Id': rec.id,
       });
-      return res.end(method === 'HEAD' ? undefined : buf);
+
+      if (method === 'HEAD') return res.end();
+
+      const stream = createReadStream(file);
+      stream.on('error', () => res.destroy());
+      return stream.pipe(res);
     }
 
     if (url.pathname === '/api/upload' && (method === 'POST' || method === 'PUT')) {
@@ -391,13 +474,15 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+await store.init();
+
 server.listen(PORT, HOST, async () => {
   const ips = lanAddresses();
   const ip = ips[0]?.address ?? '127.0.0.1';
   const baseUrl = `http://${ip}:${PORT}`;
   console.log('');
   console.log('  ┌──────────────────────────────────────────────────────────┐');
-  console.log('  │  照片桥 Photo Bridge  ·  iPad → 电脑 · 仅内存，不落盘      │');
+  console.log('  │  照片桥 Photo Bridge  ·  iPad → 电脑 · 临时缓存，关页即清  │');
   console.log('  └──────────────────────────────────────────────────────────┘');
   console.log('');
   console.log(`  电脑看板   http://localhost:${PORT}/`);
@@ -406,8 +491,10 @@ server.listen(PORT, HOST, async () => {
     console.log(`  其它网卡   ${ips.slice(1).map((i) => `http://${i.address}:${PORT}`).join('  ')}`);
   }
   console.log('');
-  console.log(`  内存上限   ${store.maxItems} 张 / ${(store.maxBytes / 1024 / 1024).toFixed(0)} MB（超出后自动丢弃最旧的）`);
-  console.log('  按 Ctrl+C 停止 —— 照片全部消失，电脑上不会留下任何文件');
+  console.log(`  缓存目录   ${store.dir}`);
+  console.log(`  最多保留   ${store.maxItems} 张（再新的进来，最旧的连同文件一起删掉）`);
+  console.log(`  看板全关   ${Math.round(CLEAR_DELAY / 1000)} 秒后自动清空整个缓存目录`);
+  console.log('  按 Ctrl+C 停止 —— 缓存目录一并删除');
   console.log('');
   try {
     const qr = await QRCode.toString(baseUrl, { type: 'terminal', small: true, errorCorrectionLevel: 'M' });
@@ -421,7 +508,8 @@ server.listen(PORT, HOST, async () => {
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
-    console.log('\n  已停止，内存中的照片随之释放。');
+    const cleared = store.clearSync();
+    console.log(`\n  已停止，缓存目录已删除（${cleared} 张）。`);
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 500).unref();
   });

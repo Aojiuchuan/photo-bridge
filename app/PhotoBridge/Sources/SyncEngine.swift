@@ -9,6 +9,9 @@ final class SyncEngine: ObservableObject {
 
     static let refreshTaskID = "com.aojiuchuan.photobridge.refresh"
 
+    /// 一次最多搬 80 张：首次连接只拿最近的，之后只拿新的，绝不清空相册往电脑上倒。
+    static let maxPerSync = 80
+
     enum Phase: Equatable {
         case idle
         case syncing
@@ -238,7 +241,10 @@ final class SyncEngine: ObservableObject {
             return false
         }
 
-        let assets = PhotoLibrary.newImages(after: lastSyncedAt)
+        let isFirstSync = lastSyncedAt <= Date(timeIntervalSince1970: 1)
+        let assets = isFirstSync
+            ? PhotoLibrary.latestImages(limit: Self.maxPerSync)
+            : PhotoLibrary.newImages(after: lastSyncedAt, limit: Self.maxPerSync)
         let fresh = assets.filter { !sentSet.contains($0.localIdentifier) }
         pendingCount = fresh.count
 

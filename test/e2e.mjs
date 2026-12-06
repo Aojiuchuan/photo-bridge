@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readdirSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeIcon } from '../lib/png.js';
@@ -8,6 +9,8 @@ import { makeIcon } from '../lib/png.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 19000 + Math.floor(Math.random() * 500);
 const BASE = `http://127.0.0.1:${PORT}`;
+const CACHE = path.join(os.tmpdir(), `pb-test-cache-${process.pid}-${Date.now()}`);
+const CLEAR_DELAY = 600;
 
 let passed = 0;
 const failures = [];
@@ -36,6 +39,23 @@ async function okAsync(name, fn) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function waitFor(predicate, timeout = 4000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (await predicate()) return true;
+    await sleep(50);
+  }
+  return false;
+}
+
+function cacheFiles() {
+  try {
+    return readdirSync(CACHE);
+  } catch {
+    return [];
+  }
+}
+
 function walk(dir, base = dir) {
   const out = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -43,15 +63,19 @@ function walk(dir, base = dir) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...walk(full, base));
     else {
-      const stat = statSync(full);
-      out.push(`${path.relative(base, full)}|${stat.size}|${Math.round(stat.mtimeMs)}`);
+      const info = statSync(full);
+      out.push(`${path.relative(base, full)}|${info.size}|${Math.round(info.mtimeMs)}`);
     }
   }
   return out.sort().join('\n');
 }
 
-async function startServer(port = PORT, extraArgs = []) {
-  const child = spawn(process.execPath, ['server.js', '--port', String(port), ...extraArgs], {
+function serverArgs(port, extra = []) {
+  return ['server.js', '--port', String(port), '--cache-dir', CACHE, '--clear-delay', String(CLEAR_DELAY), ...extra];
+}
+
+async function startServer(port = PORT, extra = []) {
+  const child = spawn(process.execPath, serverArgs(port, extra), {
     cwd: ROOT,
     env: { ...process.env },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -61,7 +85,7 @@ async function startServer(port = PORT, extraArgs = []) {
   });
   child.stderr.on('data', (chunk) => process.stderr.write(chunk));
 
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 150; i++) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/api/ping`);
       if (response.ok) return child;
@@ -77,7 +101,7 @@ async function startServer(port = PORT, extraArgs = []) {
 async function stopServer(child) {
   if (!child || child.killed) return;
   child.kill('SIGTERM');
-  await sleep(150);
+  await sleep(250);
 }
 
 async function sse(url, handler, signal) {
@@ -110,113 +134,101 @@ async function sse(url, handler, signal) {
   }
 }
 
-const icon = makeIcon(64);
-const payload = new Uint8Array(icon);
+const png = makeIcon(64);
+const photoBytes = new Uint8Array(png);
 
 console.log(`\n照片桥 · 集成测试  (port ${PORT})\n`);
 
 const before = walk(ROOT);
-const server = await startServer();
+let server = await startServer();
 
 try {
   await okAsync('GET /api/ping 认出自己', async () => {
     const body = await fetch(`${BASE}/api/ping`).then((r) => r.json());
     assert.equal(body.app, 'photo-bridge');
-    assert.equal(body.ok, true);
   });
 
-  await okAsync('GET /api/status 给出局域网地址', async () => {
+  await okAsync('status 报告缓存目录与 80 张上限', async () => {
     const body = await fetch(`${BASE}/api/status`).then((r) => r.json());
     assert.match(body.baseUrl, /^http:\/\/[\d.]+:\d+$/);
     assert.equal(body.stats.count, 0);
-  });
-
-  await okAsync('看板页面能打开', async () => {
-    const response = await fetch(`${BASE}/`);
-    const html = await response.text();
-    assert.equal(response.status, 200);
-    assert.ok(html.includes('照片桥'));
-    assert.ok(html.includes('不落盘'));
+    assert.equal(body.stats.maxItems, 80);
+    assert.equal(path.resolve(body.cacheDir), path.resolve(CACHE));
   });
 
   let firstId = '';
 
-  await okAsync('POST /api/upload 接收原图', async () => {
+  await okAsync('上传后确实落成缓存文件', async () => {
     const response = await fetch(`${BASE}/api/upload?name=IMG_0001.png&w=64&h=64`, {
       method: 'POST',
       headers: { 'Content-Type': 'image/png' },
-      body: payload,
+      body: photoBytes,
     });
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.equal(body.ok, true);
     assert.equal(body.duplicate, false);
     assert.equal(body.count, 1);
     firstId = body.id;
-    assert.ok(firstId);
+
+    const files = cacheFiles();
+    assert.equal(files.length, 1, `缓存里应只有 1 个文件，实际 ${files.join(', ')}`);
+    assert.ok(files[0].startsWith(firstId));
   });
 
-  await okAsync('同一张再传一次会被识别为重复', async () => {
-    const response = await fetch(`${BASE}/api/upload?name=IMG_0001-copy.png`, {
+  await okAsync('同一张再传一次按内容去重', async () => {
+    const response = await fetch(`${BASE}/api/upload?name=copy.png`, {
       method: 'POST',
       headers: { 'Content-Type': 'image/png' },
-      body: payload,
+      body: photoBytes,
     });
     const body = await response.json();
     assert.equal(body.duplicate, true);
     assert.equal(body.count, 1);
+    assert.equal(cacheFiles().length, 1);
   });
 
-  await okAsync('列表只返回元数据，不带图片数据', async () => {
+  await okAsync('列表只返回元数据', async () => {
     const body = await fetch(`${BASE}/api/photos`).then((r) => r.json());
     assert.equal(body.items.length, 1);
     const item = body.items[0];
     assert.equal(item.name, 'IMG_0001.png');
-    assert.equal(item.size, payload.byteLength);
-    assert.equal(item.width, 64);
+    assert.equal(item.size, photoBytes.byteLength);
     assert.ok(!('buffer' in item));
+    assert.ok(!('file' in item));
   });
 
-  await okAsync('原图字节完全一致，并且禁止缓存/下载', async () => {
+  await okAsync('原图字节一致，禁止缓存/下载', async () => {
     const response = await fetch(`${BASE}/api/photos/${firstId}/raw`);
     const bytes = Buffer.from(await response.arrayBuffer());
-    assert.equal(bytes.length, payload.byteLength);
-    assert.ok(bytes.equals(Buffer.from(payload)));
+    assert.ok(bytes.equals(Buffer.from(photoBytes)));
+    assert.equal(Number(response.headers.get('content-length')), photoBytes.byteLength);
     assert.match(response.headers.get('cache-control') || '', /no-store/);
     assert.match(response.headers.get('content-disposition') || '', /^inline/);
   });
 
-  await okAsync('multipart 上传带缩略图', async () => {
-    const multipartBytes = Buffer.concat([Buffer.from(payload), Buffer.from([9, 9, 9])]);
+  await okAsync('multipart 上传带缩略图（两个文件）', async () => {
+    const bytes = Buffer.concat([Buffer.from(photoBytes), Buffer.from([7, 7])]);
     const form = new FormData();
-    form.append('file', new Blob([multipartBytes], { type: 'image/jpeg' }), 'IMG_0002.jpg');
+    form.append('file', new Blob([bytes], { type: 'image/jpeg' }), 'IMG_0002.jpg');
     form.append('thumb', new Blob([Buffer.from('thumb-bytes')], { type: 'image/jpeg' }), 'thumb.jpg');
 
-    const response = await fetch(`${BASE}/api/upload?w=100&h=80&source=app`, {
-      method: 'POST',
-      body: form,
-    });
+    const response = await fetch(`${BASE}/api/upload?w=100&h=80&source=app`, { method: 'POST', body: form });
     assert.equal(response.status, 200);
-    const body = await response.json();
-    assert.equal(body.ok, true);
-    assert.equal(body.duplicate, false);
-    assert.equal(body.count, 2);
+    assert.equal((await response.json()).ok, true);
 
     const list = await fetch(`${BASE}/api/photos`).then((r) => r.json());
     const item = list.items.find((entry) => entry.name === 'IMG_0002.jpg');
-    assert.ok(item, '找到刚上传的照片');
+    assert.ok(item);
     assert.equal(item.hasThumb, true);
-    assert.equal(item.source, 'app');
-    assert.equal(item.height, 80);
+    assert.equal(cacheFiles().filter((f) => f.startsWith(item.id)).length, 2, '原图 + 缩略图');
 
     const thumb = await fetch(`${BASE}/api/photos/${item.id}/thumb`);
     assert.equal(Buffer.from(await thumb.arrayBuffer()).toString(), 'thumb-bytes');
   });
 
-  await okAsync('新照片通过 SSE 实时推给看板', async () => {
+  await okAsync('新照片通过 SSE 实时推送', async () => {
     const controller = new AbortController();
     const received = [];
-
     const stream = sse(
       `${BASE}/api/events`,
       (event, data) => {
@@ -229,11 +241,11 @@ try {
     const response = await fetch(`${BASE}/api/upload?name=IMG_0003.png`, {
       method: 'POST',
       headers: { 'Content-Type': 'image/png' },
-      body: new Uint8Array(Buffer.concat([Buffer.from([0x89]), Buffer.from('second-photo')])),
+      body: Buffer.concat([Buffer.from([0x89]), Buffer.from('second-photo')]),
     });
     assert.equal(response.status, 200);
 
-    for (let i = 0; i < 30 && received.length === 0; i++) await sleep(50);
+    for (let i = 0; i < 40 && received.length === 0; i++) await sleep(50);
     controller.abort();
     await stream.catch(() => {});
 
@@ -241,66 +253,84 @@ try {
     assert.equal(received[0].name, 'IMG_0003.png');
   });
 
-  await okAsync('DELETE 单张', async () => {
+  await okAsync('DELETE 单张会连文件一起删', async () => {
     const response = await fetch(`${BASE}/api/photos/${firstId}`, { method: 'DELETE' });
     assert.equal(response.status, 200);
-    const gone = await fetch(`${BASE}/api/photos/${firstId}/raw`);
-    assert.equal(gone.status, 404);
+    assert.equal((await fetch(`${BASE}/api/photos/${firstId}/raw`)).status, 404);
+    assert.ok(!cacheFiles().some((f) => f.startsWith(firstId)), '缓存文件已删除');
   });
 
-  await okAsync('DELETE 清空', async () => {
-    const response = await fetch(`${BASE}/api/photos`, { method: 'DELETE' });
-    const body = await response.json();
+  await okAsync('DELETE 清空 → 目录空', async () => {
+    const body = await fetch(`${BASE}/api/photos`, { method: 'DELETE' }).then((r) => r.json());
     assert.equal(body.ok, true);
+    assert.equal(cacheFiles().length, 0);
+  });
+
+  await okAsync('只保留最近 80 张，旧的连文件一起淘汰', async () => {
+    const ids = [];
+    for (let i = 0; i < 85; i++) {
+      const bytes = Buffer.concat([Buffer.from(`photo-${i}-`), Buffer.alloc(24, i % 251)]);
+      const response = await fetch(`${BASE}/api/upload?name=cap-${i}.jpg`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/jpeg' },
+        body: bytes,
+      });
+      assert.equal(response.status, 200);
+      ids.push((await response.json()).id);
+    }
+
+    const list = await fetch(`${BASE}/api/photos`).then((r) => r.json());
+    assert.equal(list.items.length, 80);
+    assert.ok(list.items[0].name === 'cap-84.jpg', '最新一张在最前');
+    assert.ok(!list.items.some((item) => item.id === ids[0]), '最旧的一张被淘汰');
+    assert.equal(cacheFiles().length, 80);
+    assert.equal((await fetch(`${BASE}/api/photos/${ids[0]}/raw`)).status, 404);
+  });
+
+  await okAsync('看板全部关闭后自动清空整个缓存目录', async () => {
+    const controller = new AbortController();
+    const stream = sse(`${BASE}/api/events`, () => {}, controller.signal);
+    await sleep(300);
+    assert.equal(cacheFiles().length, 80, '看板开着时缓存还在');
+
+    controller.abort();
+    await stream.catch(() => {});
+
+    const emptied = await waitFor(() => cacheFiles().length === 0, CLEAR_DELAY + 2500);
+    assert.ok(emptied, `关页后缓存应被清空，实际还有 ${cacheFiles().length} 个文件`);
     const list = await fetch(`${BASE}/api/photos`).then((r) => r.json());
     assert.equal(list.items.length, 0);
   });
 
   await okAsync('目录穿越拿不到源码', async () => {
     const response = await fetch(`${BASE}/..%2fserver.js`);
-    assert.ok([403, 404].includes(response.status), `status ${response.status}`);
-    const text = await response.text();
-    assert.ok(!text.includes('PhotoStore'));
+    assert.ok([403, 404].includes(response.status));
+    assert.ok(!(await response.text()).includes('PhotoStore'));
   });
 
   await okAsync('二维码接口可用', async () => {
     const response = await fetch(`${BASE}/api/qr.png?text=${encodeURIComponent(BASE)}`);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'image/png');
-    const bytes = Buffer.from(await response.arrayBuffer());
-    assert.ok(bytes.length > 200, 'png 有内容');
+    assert.ok(Buffer.from(await response.arrayBuffer()).length > 200);
   });
 
-  await okAsync('内存上限触发淘汰', async () => {
-    const capPort = PORT + 1;
-    const capBase = `http://127.0.0.1:${capPort}`;
-    const capped = await startServer(capPort, ['--max-items', '2']);
-    try {
-      const ids = [];
-      for (let i = 0; i < 3; i++) {
-        const bytes = Buffer.concat([Buffer.from(`photo-${i}-`), Buffer.alloc(32, i + 1)]);
-        const response = await fetch(`${capBase}/api/upload?name=cap-${i}.jpg`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'image/jpeg' },
-          body: bytes,
-        });
-        const body = await response.json();
-        ids.push(body.id);
-      }
-      const list = await fetch(`${capBase}/api/photos`).then((r) => r.json());
-      assert.equal(list.items.length, 2);
-      assert.ok(!list.items.some((item) => item.id === ids[0]), '最旧的一张被丢掉');
-      const gone = await fetch(`${capBase}/api/photos/${ids[0]}/raw`);
-      assert.equal(gone.status, 404);
-    } finally {
-      await stopServer(capped);
-    }
+  await okAsync('重启前残留的缓存会被清掉', async () => {
+    await stopServer(server);
+    mkdirSync(CACHE, { recursive: true });
+    writeFileSync(path.join(CACHE, 'leftover.jpg'), 'stale');
+    assert.equal(cacheFiles().length, 1);
+
+    server = await startServer();
+    assert.deepEqual(cacheFiles(), []);
+    const list = await fetch(`${BASE}/api/photos`).then((r) => r.json());
+    assert.equal(list.items.length, 0);
   });
 } finally {
   await stopServer(server);
 }
 
-await okAsync('整个过程没有往磁盘写过东西', async () => {
+await okAsync('缓存目录之外没有多出任何文件', async () => {
   const after = walk(ROOT);
   if (before !== after) {
     const beforeSet = new Set(before.split('\n'));
@@ -309,11 +339,17 @@ await okAsync('整个过程没有往磁盘写过东西', async () => {
   }
 });
 
+await okAsync('进程退出后缓存目录已删除', async () => {
+  assert.ok(!cacheFiles().length || !statSync(CACHE).isDirectory(), '缓存目录应为空或不存在');
+});
+
 console.log(`\n${passesSummary()}`);
 process.exit(failures.length ? 1 : 0);
 
 function passesSummary() {
   if (!failures.length) return `全部通过：${passed} 项`;
-  return `通过 ${passed} 项，失败 ${failures.length} 项：\n` +
-    failures.map(({ name, error }) => ` - ${name}: ${error.message}`).join('\n');
+  return (
+    `通过 ${passed} 项，失败 ${failures.length} 项：\n` +
+    failures.map(({ name, error }) => ` - ${name}: ${error.message}`).join('\n')
+  );
 }

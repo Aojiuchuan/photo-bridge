@@ -1,14 +1,15 @@
 # 照片桥 Photo Bridge
 
-iPad 拍完照，几秒后出现在电脑屏幕的大画板上 —— 全程局域网直连，**照片只经过内存，不在电脑上落盘**。
+iPad 拍完照，几秒后出现在电脑屏幕的大画板上 —— 局域网直连，电脑端只留**最近 80 张**，**关掉看板就自动清干净**。
 
 ```
-iPad（照片桥 App）  ──HTTP/局域网──▶  电脑上的接收服务（Node，纯内存）  ──SSE+blob──▶  浏览器看板
-                                     ✗ 不写磁盘  ✗ 不上互联网            ✗ 不落缓存文件
+iPad（照片桥 App）  ──HTTP/局域网──▶  电脑接收服务（Node）  ──SSE + 图片流──▶  浏览器看板
+  首次只搬最近 80 张                ✓ 落 C 盘缓存目录              ✓ no-store，不建浏览器缓存
+  之后只搬新增的                    ✓ 最多 80 张，旧的连文件删      ✓ 页面全关 8 秒后整目录清空
 ```
 
-- **iPad 端**：原生 SwiftUI App。读相册 → 只挑新照片 → 压成 JPEG → 直接 POST 给电脑。
-- **电脑端**：网页看板。Node 服务把收到的字节留在内存里，浏览器用 blob URL 显示，`no-store` 禁止落盘；关掉服务，内存里的照片随之消失。
+- **iPad 端**：原生 SwiftUI App。首次只取最近 80 张，之后只取新增的，压成 JPEG 直接 POST 给电脑；不会把整个相册倒过来。
+- **电脑端**：网页看板。照片写进 `%LOCALAPPDATA%\PhotoBridge\cache`，浏览器以 `no-store` 读取；最后一个看板页面关掉 8 秒后整个目录删除，进程退出也删，下次启动会先把上次残留清掉。
 
 ![电脑看板](docs/board.png)
 
@@ -24,15 +25,19 @@ npm install          :: 只有 qrcode 一个依赖
 start.cmd            :: 或 node server.js
 ```
 
-启动后终端会打印地址和二维码：
+启动后终端会打印地址、缓存目录和二维码：
 
 ```
 电脑看板   http://localhost:8787/
 iPad App   http://192.168.2.200:8787
+缓存目录   C:\Users\你\AppData\Local\PhotoBridge\cache
+最多保留   80 张（再新的进来，最旧的连同文件一起删掉）
+看板全关   8 秒后自动清空整个缓存目录
 ```
 
 - 看板空着时会显示这个二维码，iPad App 扫一次就记住了。
-- 端口、内存上限都可调：`node server.js --port 9000 --max-items 600 --max-bytes 800000000`。
+- 可调参数：`node server.js --port 9000 --max-items 120 --clear-delay 15000 --cache-dir D:\pb-cache`。
+- 不想要任何残留：`--cache-dir` 指到一个你随手能删的目录，或直接用默认的 AppData 缓存目录。
 - 第一次在 Windows 上跑，要在防火墙放行 8787（右键 `allow-firewall.cmd` → 以管理员身份运行）。
 
 看板快捷键：`←/→` 翻页，`空格` 幻灯片，`G` 网格，`F` 全屏，滚轮缩放，双击复位。
@@ -49,7 +54,7 @@ GitHub 上有现成的 macOS 编译流水线（`.github/workflows/build-ipa.yml`
 2. Actions 里等 `Build unsigned IPA` 跑完（约 3–6 分钟）。
 3. 在这次运行的 **Artifacts** 里下载 `PhotoBridge-ipa` → 解压得到 `PhotoBridge.ipa`。
 
-> 为什么不在 Windows 上直接编译：iOS 的 `.app` 必须是 arm64 + iOS SDK 的产物，只有 macOS 的 Xcode 能做。所以这里把编译丢给 Actions 的 macOS 机器，签名交给你机器上的 iLoader。
+> 为什么不在 Windows 上直接编译：iOS 的 `.app` 必须是 arm64 + iOS SDK 的产物，只有 macOS 的 Xcode 能做。所以这里把编译丢给 Actions 的 macOS 机器（`macos-latest`），签名交给你机器上的 iLoader。
 >
 > 仓库已经建好并且编译过一次：<https://github.com/Aojiuchuan/photo-bridge> ，产物就在本目录的 `PhotoBridge.ipa`（未签名，约 200 KB，arm64）。
 
@@ -58,9 +63,15 @@ GitHub 上有现成的 macOS 编译流水线（`.github/workflows/build-ipa.yml`
 1. iPad 插电脑，打开 **iLoader** → 登录 Apple ID → **导入 IPA** → 选 `PhotoBridge.ipa`。
 2. iPad 上「设置 → 通用 → VPN 与设备管理」信任你的开发者证书。
 3. 打开「照片桥」：允许**照片**、允许**本地网络**（这个不点就永远连不上电脑）、点「扫描二维码」扫电脑屏幕上那个码。
-4. 免费 Apple ID 签的 App **7 天过期**，到期在 iLoader 里重新签一次即可，照片和设置都不会丢。
+4. 免费 Apple ID 签的 App **7 天过期**，到期在 iLoader 里重新签一次即可，设置都不会丢。
 
-### 2.3 后台同步的真实边界
+### 2.3 只搬最近的照片
+
+- 第一次连接：只取相册里**最新的 80 张**（`PhotoLibrary.latestImages`）。
+- 之后每次：只取「上次推完之后新拍的」（`newImages(after:)`），单次上限也是 80。
+- 电脑端再兜一层：超过 80 张就把最旧的连文件一起删。三层限制叠加，历史照片不会被整批搬到硬盘上。
+
+### 2.4 后台同步的真实边界
 
 iOS 不允许第三方 App 常驻后台，所以同步发生在这些时机：
 
@@ -78,10 +89,10 @@ iOS 不允许第三方 App 常驻后台，所以同步发生在这些时机：
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
 | GET | `/api/ping` | `{ok, app:"photo-bridge"}`，App 用它测连接 |
-| GET | `/api/status` | 局域网地址、内存统计、在线看板数 |
+| GET | `/api/status` | 局域网地址、缓存统计（张数/上限/目录）、在线看板数 |
 | POST | `/api/upload` | 收照片：`multipart`（`file` + 可选 `thumb`）或裸 body；`?name=&w=&h=&source=` |
 | GET | `/api/photos` | 元数据列表（最新在前，不含字节） |
-| GET | `/api/photos/:id/raw` `/thumb` | 图片字节，`Cache-Control: no-store`、`inline` |
+| GET | `/api/photos/:id/raw` `/thumb` | 从缓存目录流式读图，`Cache-Control: no-store`、`inline` |
 | DELETE | `/api/photos/:id` · `/api/photos` | 删一张 / 清空 |
 | GET | `/api/events` | SSE：`snapshot` / `add` / `evict` / `remove` / `clear` |
 | GET | `/api/qr.png?text=&size=` | 二维码 |
@@ -92,16 +103,17 @@ iOS 不允许第三方 App 常驻后台，所以同步发生在这些时机：
 npm test
 ```
 
-15 项集成测试：上传/去重/缩略图/SSE/删除/目录穿越/内存淘汰，以及**整个过程中没有往磁盘写过任何文件**（前后目录快照比对）。
+17 项集成测试：上传落盘、按内容去重、缩略图、SSE 推送、删除连文件一起删、**80 张上限与淘汰**、**看板全关后自动清空缓存目录**、重启清残留、进程退出清目录、目录穿越、以及**缓存目录之外没有多出任何文件**（前后目录快照比对）。
 
 `node tools/shot.mjs <url> <out.png> [w] [h]` 是无头 Edge 截图工具，会顺便把页面里的 JS 异常打出来。
 
 ## 5. 常见问题
 
 - **App 显示「连不上电脑」**：防火墙没放行 8787；或电脑 IP 变了（看板上的二维码会跟着变，App 里重新扫一次）；或 iPad 第一次问「本地网络」时点了拒绝（设置 → 隐私 → 本地网络 → 照片桥）。
-- **看板打开是黑的/没反应**：服务没启动，或浏览器缓存了旧页面（强制刷新）。
+- **关掉网页后照片还在吗**：不在。最后一个看板页面断开 8 秒后整目录删除；如果你想立刻清，点看板右上角「清空」。
+- **磁盘占用**：最多 80 张（默认上限），iPhone/iPad 压过之后一张 1–3 MB，峰值大约两三百 MB，关页就归零。
+- **为什么只有 80 张**：这是刻意的，避免把相册整批复制到硬盘。想多留就 `--max-items 200`，App 那边首次仍然只搬 80 张。
 - **照片很慢**：iPad 原图 4–8MB，App 会压到 3072px / JPEG 0.9；大图多时按顺序推。
-- **内存占用**：默认 400 张 / 400MB，超了自动丢最旧的（看板里也会跟着消失）。
 
 ## 6. 安全边界
 

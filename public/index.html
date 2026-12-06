@@ -15,7 +15,7 @@
     <span class="logo" aria-hidden="true"></span>
     <div class="brand-text">
       <h1>照片桥</h1>
-      <p>iPad → 电脑 · 只在内存里，不落盘</p>
+      <p>iPad → 电脑 · 只留最近 80 张，关页即清</p>
     </div>
   </div>
 
@@ -58,7 +58,7 @@
       </ol>
       <div class="empty-foot">
         <span class="lock" aria-hidden="true">●</span>
-        照片只活在内存里：关掉服务就全消失，电脑磁盘上不会留下文件。
+        照片暂存在 C 盘缓存目录，关掉这个页面就自动删干净，最多只留最近 80 张。
         <button class="link" id="btnAuto">看安装 / 连接步骤 →</button>
       </div>
     </div>
@@ -111,6 +111,10 @@
         <div class="field">
           <label>接收接口（备用：快捷指令 POST）</label>
           <button class="url-pill" id="shortcutPill"><span class="mono" id="shortcutUrl">…</span><span class="copy">复制</span></button>
+        </div>
+        <div class="field">
+          <label>缓存目录（页面全关就清空，最多 80 张）</label>
+          <div class="url-pill static"><span class="mono" id="cacheDir">…</span></div>
         </div>
       </div>
     </div>

@@ -36,6 +36,7 @@ const el = {
   modalUrlPill: $('modalUrlPill'),
   shortcutPill: $('shortcutPill'),
   zoomBadge: $('zoomBadge'),
+  cacheDir: $('cacheDir'),
   toast: $('toast'),
 };
 
@@ -125,8 +126,9 @@ function updateStats() {
 /* --------------------------------------------------------------------- boot */
 
 async function boot() {
+  let info = null;
   try {
-    const info = await fetch('/api/status', { cache: 'no-store' }).then((r) => r.json());
+    info = await fetch('/api/status', { cache: 'no-store' }).then((r) => r.json());
     state.baseUrl = info.baseUrl || location.origin;
   } catch {
     state.baseUrl = location.origin;
@@ -135,6 +137,7 @@ async function boot() {
   el.urlText.textContent = state.baseUrl;
   el.modalUrl.textContent = state.baseUrl;
   el.shortcutUrl.textContent = `${state.baseUrl}/api/upload`;
+  if (el.cacheDir) el.cacheDir.textContent = info?.cacheDir || '—';
   const qr = (size) => `/api/qr.png?text=${encodeURIComponent(state.baseUrl)}&size=${size}`;
   el.qrImg.src = qr(440);
   el.modalQr.src = qr(360);
@@ -193,7 +196,7 @@ function connect() {
     state.items = [];
     state.index = 0;
     renderAll();
-    toast('已清空内存');
+    toast('已清空缓存');
   });
 
   source.onopen = () => setStatus('live');
@@ -575,7 +578,7 @@ function wireEvents() {
 
   el.btnClear.addEventListener('click', async () => {
     if (!state.items.length) return;
-    if (!window.confirm(`清空内存里的 ${state.items.length} 张照片？照片不会保存到磁盘。`)) return;
+    if (!window.confirm(`清空缓存里的 ${state.items.length} 张照片？文件会一起删掉。`)) return;
     try {
       await fetch('/api/photos', { method: 'DELETE' });
     } catch {

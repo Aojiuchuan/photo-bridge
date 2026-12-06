@@ -374,6 +374,8 @@ button { font-family: inherit; color: inherit; }
   transition: border-color 0.16s, background 0.16s;
 }
 .url-pill:hover { border-color: var(--line-strong); background: rgba(0, 0, 0, 0.45); }
+.url-pill.static { cursor: default; }
+.url-pill.static:hover { border-color: var(--line); background: rgba(0, 0, 0, 0.3); }
 .url-pill .mono { color: #d5e4f7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .url-pill .copy {
   flex: 0 0 auto;

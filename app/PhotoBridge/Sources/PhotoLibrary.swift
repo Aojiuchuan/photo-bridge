@@ -31,12 +31,28 @@ enum PhotoLibrary {
         return assets
     }
 
-    static func originalName(for asset: PHAsset) -> String {
-        if let resource = PHAssetResource.assetResources(for: asset).first {
-            return resource.originalFilename
+    /// 只取最近 N 张，按时间倒序拿再反转，推的时候从旧到新，电脑上最后落下的是最新一张。
+    /// 首次连接只搬最近 80 张，不会把整个相册推到电脑上。
+    static func latestImages(limit: Int = 80) -> [PHAsset] {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.fetchLimit = limit
+
+        let result = PHAsset.fetchAssets(with: .image, options: options)
+        var assets: [PHAsset] = []
+        assets.reserveCapacity(result.count)
+        result.enumerateObjects { asset, _, _ in
+            assets.append(asset)
         }
-        let stamp = Int((asset.creationDate ?? Date()).timeIntervalSince1970)
-        return "IMG-\(stamp).jpg"
+        return assets.reversed()
+    }
+
+    static func originalName(for asset: PHAsset) -> String {
+        let original = PHAssetResource.assetResources(for: asset).first?.originalFilename
+            ?? "IMG-\(Int((asset.creationDate ?? Date()).timeIntervalSince1970)).jpg"
+        // 统一转成 JPEG 再发，名字也跟着换成 .jpg，免得电脑上显示成 .HEIC 却打不开
+        let stem = (original as NSString).deletingPathExtension
+        return "\(stem.isEmpty ? "IMG" : stem).jpg"
     }
 
     /// Downscale + re-encode so the desktop browser (which cannot read HEIC) always gets a JPEG.
