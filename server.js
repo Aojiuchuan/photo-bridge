@@ -31,6 +31,7 @@ const arg = (name, fallback) => {
 const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
 
 const PORT = num(process.env.PORT ?? arg('port', 8787), 8787);
+let activePort = PORT;
 const HOST = arg('host', '0.0.0.0');
 
 /** 缓存目录：默认在 C 盘的 AppData\Local 下，随时可删。 */
@@ -364,7 +365,7 @@ const server = http.createServer(async (req, res) => {
 
     /* ---- metadata ---- */
     if (url.pathname === '/api/ping') {
-      return json(res, 200, { ok: true, app: 'photo-bridge', version: VERSION, port: PORT });
+      return json(res, 200, { ok: true, app: 'photo-bridge', version: VERSION, port: activePort });
     }
 
     if (url.pathname === '/api/status') {
@@ -376,8 +377,8 @@ const server = http.createServer(async (req, res) => {
         port: PORT,
         ips,
         lanIp: ip,
-        baseUrl: `http://${ip}:${PORT}`,
-        viewerUrl: `http://${ip}:${PORT}/`,
+        baseUrl: `http://${ip}:${activePort}`,
+        viewerUrl: `http://${ip}:${activePort}/`,
         stats: store.stats(),
         viewers: viewerCount(),
         startedAt: store.startedAt,
@@ -437,7 +438,7 @@ const server = http.createServer(async (req, res) => {
 
     /* ---- qr / icons ---- */
     if (url.pathname === '/api/qr.png') {
-      const target = url.searchParams.get('text') || `http://${primaryIp()}:${PORT}`;
+      const target = url.searchParams.get('text') || `http://${primaryIp()}:${activePort}`;
       const size = Math.min(1024, Math.max(120, num(url.searchParams.get('size'), 420)));
       const png = await QRCode.toBuffer(target, { type: 'png', width: size, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0b0d10', light: '#ffffff' } });
       res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store', 'Content-Length': png.length });
@@ -445,7 +446,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/qr.svg') {
-      const target = url.searchParams.get('text') || `http://${primaryIp()}:${PORT}`;
+      const target = url.searchParams.get('text') || `http://${primaryIp()}:${activePort}`;
       const svg = await QRCode.toString(target, { type: 'svg', margin: 1, width: 360, errorCorrectionLevel: 'M', color: { dark: '#0b0d10', light: '#ffffff' } });
       res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(svg);
@@ -476,19 +477,23 @@ const server = http.createServer(async (req, res) => {
 
 await store.init();
 
-server.listen(PORT, HOST, async () => {
+async function banner(port) {
   const ips = lanAddresses();
   const ip = ips[0]?.address ?? '127.0.0.1';
-  const baseUrl = `http://${ip}:${PORT}`;
+  const baseUrl = `http://${ip}:${port}`;
   console.log('');
   console.log('  ┌──────────────────────────────────────────────────────────┐');
   console.log('  │  照片桥 Photo Bridge  ·  iPad → 电脑 · 临时缓存，关页即清  │');
   console.log('  └──────────────────────────────────────────────────────────┘');
   console.log('');
-  console.log(`  电脑看板   http://localhost:${PORT}/`);
+  if (port !== PORT) {
+    console.log(`  ! 端口 ${PORT} 被别的程序占用了，这次改用 ${port} —— App 里要重新扫码或改地址`);
+    console.log('');
+  }
+  console.log(`  电脑看板   http://localhost:${port}/`);
   console.log(`  iPad App   ${baseUrl}   （在 App 里扫码或手动填这个地址）`);
   if (ips.length > 1) {
-    console.log(`  其它网卡   ${ips.slice(1).map((i) => `http://${i.address}:${PORT}`).join('  ')}`);
+    console.log(`  其它网卡   ${ips.slice(1).map((i) => `http://${i.address}:${port}`).join('  ')}`);
   }
   console.log('');
   console.log(`  缓存目录   ${store.dir}`);
@@ -504,7 +509,34 @@ server.listen(PORT, HOST, async () => {
     /* QR is a nicety */
   }
   console.log('');
-});
+}
+
+/** 端口被占用时不静默死掉：往后找一个能用的端口，并在终端说清楚。 */
+function startListening(port, triesLeft = 8) {
+  const onListening = () => {
+    server.removeListener('error', onError);
+    activePort = port;
+    banner(port);
+  };
+
+  const onError = (err) => {
+    // 这次没成，把这一次的回调摘掉，免得重试成功后两遍横幅一起放
+    server.removeListener('listening', onListening);
+    if (err && err.code === 'EADDRINUSE' && triesLeft > 0) {
+      console.warn(`  ! 端口 ${port} 已被占用，改用 ${port + 1}`);
+      setTimeout(() => startListening(port + 1, triesLeft - 1), 60);
+      return;
+    }
+    console.error(`  ! 无法监听 ${port}: ${err?.message || err}`);
+    process.exit(1);
+  };
+
+  server.once('error', onError);
+  server.once('listening', onListening);
+  server.listen(port, HOST);
+}
+
+startListening(PORT);
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
