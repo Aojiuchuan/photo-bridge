@@ -10,7 +10,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { readFile, stat, unlink } from 'node:fs/promises';
+import { readFile, stat, unlink, writeFile, mkdir } from 'node:fs/promises';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
@@ -76,6 +76,45 @@ const transfer = new TransferStore({
   maxBytes: num(process.env.TRANSFER_MAX_BYTES ?? arg('transfer-max-bytes', 4 * 1024 ** 3), 4 * 1024 ** 3),
   ttlMs: TRANSFER_TTL_HOURS * 3600 * 1000,
 });
+
+/* ---------------------------------------------- 「这台机接过 iPad 吗」的记忆 */
+
+/**
+ * 缓存目录关页就清空，但「有没有接过 iPad」这个事实不该跟着丢：
+ * 否则每次重启看板都显示「用 App 扫码」，明明早就连过了。
+ */
+const STATE_FILE = path.join(path.dirname(CACHE_DIR), '.photo-bridge-state.json');
+let lastUploadAt = 0;
+let uploadsThisRun = 0;
+let stateSaveTimer = null;
+
+async function loadState() {
+  try {
+    const raw = JSON.parse(await readFile(STATE_FILE, 'utf8'));
+    lastUploadAt = Number(raw?.lastUploadAt) || 0;
+  } catch {
+    lastUploadAt = 0;
+  }
+}
+
+async function saveState() {
+  try {
+    await mkdir(path.dirname(STATE_FILE), { recursive: true });
+    await writeFile(STATE_FILE, JSON.stringify({ lastUploadAt }));
+  } catch {
+    /* 记不住也不影响收照片 */
+  }
+}
+
+function noteUpload() {
+  lastUploadAt = Date.now();
+  uploadsThisRun += 1;
+  if (stateSaveTimer) return;
+  stateSaveTimer = setTimeout(() => {
+    stateSaveTimer = null;
+    saveState();
+  }, 500).unref();
+}
 
 /* ------------------------------------------------------------------ network */
 
@@ -316,6 +355,7 @@ async function handleUpload(req, res, url) {
   }
 
   if (!result.duplicate) {
+    noteUpload();
     broadcast('add', meta(result.record));
     if (result.evicted.length) broadcast('evict', { ids: result.evicted });
     console.log(
@@ -523,6 +563,8 @@ const server = http.createServer(async (req, res) => {
         files: transfer.stats(),
         transferUrl: `http://${ip}:${activePort}/t`,
         maxFile: MAX_FILE,
+        lastUploadAt: lastUploadAt || null,
+        uploads: uploadsThisRun,
       });
     }
 
@@ -712,6 +754,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 await store.init();
+await loadState();
 await transfer.init();
 
 // 互传目录的过期清理：一分钟扫一次，过期/超量的连同文件一起删

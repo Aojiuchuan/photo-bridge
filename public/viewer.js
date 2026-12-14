@@ -5,6 +5,12 @@ const el = {
   statusText: $('statusText'),
   stats: $('stats'),
   empty: $('empty'),
+  emptyEyebrow: $('emptyEyebrow'),
+  emptyTitle: $('emptyTitle'),
+  emptySub: $('emptySub'),
+  emptyBind: $('emptyBind'),
+  emptyLast: $('emptyLast'),
+  emptyRebind: $('emptyRebind'),
   frame: $('frame'),
   photo: $('photo'),
   spinner: $('spinner'),
@@ -56,6 +62,7 @@ const state = {
   tx: 0,
   ty: 0,
   drag: null,
+  lastUploadAt: 0,
 };
 
 /* ------------------------------------------------------------------ helpers */
@@ -114,7 +121,7 @@ async function copy(text) {
 function setStatus(kind) {
   el.status.dataset.state = kind;
   el.statusText.textContent =
-    kind === 'live' ? '已连接 · 实时' : kind === 'down' ? '断开，重连中…' : '连接中…';
+    kind === 'live' ? '看板已连接' : kind === 'down' ? '断开，重连中…' : '连接中…';
 }
 
 function updateStats() {
@@ -130,6 +137,7 @@ async function boot() {
   try {
     info = await fetch('/api/status', { cache: 'no-store' }).then((r) => r.json());
     state.baseUrl = info.baseUrl || location.origin;
+    state.lastUploadAt = Number(info.lastUploadAt) || 0;
   } catch {
     state.baseUrl = location.origin;
   }
@@ -166,6 +174,7 @@ function connect() {
   source.addEventListener('add', (event) => {
     const item = JSON.parse(event.data);
     if (state.items.some((existing) => existing.id === item.id)) return;
+    state.lastUploadAt = Date.now();
     state.items.unshift(item);
     if (state.follow) {
       state.index = 0;
@@ -248,6 +257,26 @@ function showEmpty() {
   revokeAll();
   renderStrip();
   updateStats();
+  paintEmpty();
+}
+
+/**
+ * 空状态有两种：一次都没接到过（该扫码），和接到过但缓存被清了（只是没有新照片）。
+ * 后者再摆个二维码会让人以为「没连上」。
+ */
+function paintEmpty() {
+  const known = state.lastUploadAt > 0;
+
+  el.emptyEyebrow.textContent = known ? '等下一张' : '等待 iPad 推送';
+  el.emptyTitle.textContent = known ? 'iPad 已经连上了' : '用「照片桥」App 扫这个码';
+  el.emptySub.textContent = known
+    ? '照片按设计只在看板开着的时候留；在 iPad 上打开「照片桥」或随手拍一张，下一秒就出现在这里。'
+    : '同一个 Wi-Fi 下扫一次就记住这台电脑，之后新照片自动出现在这块屏幕上。';
+
+  el.emptyBind.hidden = known;
+  el.emptyRebind.hidden = !known;
+  el.emptyLast.hidden = !known;
+  if (known) el.emptyLast.textContent = `上次收到照片：${fmtTime(state.lastUploadAt)}`;
 }
 
 function renderStrip() {
@@ -542,6 +571,7 @@ function wireEvents() {
   el.btnGridClose.addEventListener('click', closeGrid);
   el.btnConnect.addEventListener('click', openModal);
   $('btnAuto').addEventListener('click', openModal);
+  el.emptyRebind.addEventListener('click', openModal);
   $('btnModalClose').addEventListener('click', closeModal);
 
   el.modal.addEventListener('click', (event) => {

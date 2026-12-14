@@ -20,7 +20,7 @@
     </div>
   </div>
 
-  <div class="status" id="status" data-state="connecting">
+  <div class="status" id="status" data-state="connecting" title="浏览器和这台电脑之间的实时通道；和 iPad 是否连着不是一回事">
     <span class="dot"></span>
     <span id="statusText">连接中…</span>
   </div>
@@ -42,22 +42,29 @@
   <div class="empty" id="empty">
     <div class="empty-card">
       <div class="empty-head">
-        <span class="eyebrow">等待 iPad 推送</span>
-        <h2>用「照片桥」App 扫这个码</h2>
-        <p class="sub">同一个 Wi-Fi 下扫一次就记住这台电脑，之后新照片自动出现在这块屏幕上。</p>
+        <span class="eyebrow" id="emptyEyebrow">等待 iPad 推送</span>
+        <h2 id="emptyTitle">用「照片桥」App 扫这个码</h2>
+        <p class="sub" id="emptySub">同一个 Wi-Fi 下扫一次就记住这台电脑，之后新照片自动出现在这块屏幕上。</p>
       </div>
-      <div class="qr-wrap">
-        <img id="qrImg" alt="电脑地址二维码" />
+
+      <div class="empty-bind" id="emptyBind">
+        <div class="qr-wrap">
+          <img id="qrImg" alt="电脑地址二维码" />
+        </div>
+        <button class="url-pill" id="urlPill" title="点击复制">
+          <span class="mono" id="urlText">http://…</span>
+          <span class="copy">复制</span>
+        </button>
+        <ol class="steps">
+          <li><b>1</b><span>把「照片桥」装到 iPad（iLoader 签名安装）</span></li>
+          <li><b>2</b><span>打开 App 点「扫描二维码」扫上面这个码</span></li>
+          <li><b>3</b><span>拍完照回到 App —— 这块屏幕立刻出现</span></li>
+        </ol>
       </div>
-      <button class="url-pill" id="urlPill" title="点击复制">
-        <span class="mono" id="urlText">http://…</span>
-        <span class="copy">复制</span>
-      </button>
-      <ol class="steps">
-        <li><b>1</b><span>把「照片桥」装到 iPad（iLoader 签名安装）</span></li>
-        <li><b>2</b><span>打开 App 点「扫描二维码」扫上面这个码</span></li>
-        <li><b>3</b><span>拍完照回到 App —— 这块屏幕立刻出现</span></li>
-      </ol>
+
+      <p class="empty-last" id="emptyLast" hidden></p>
+      <button class="link" id="emptyRebind" hidden>换了 iPad，或者要重新绑定？扫码 →</button>
+
       <div class="empty-foot">
         <span class="lock" aria-hidden="true">●</span>
         照片暂存在 C 盘缓存目录，关掉这个页面就自动删干净，最多只留最近 80 张。
