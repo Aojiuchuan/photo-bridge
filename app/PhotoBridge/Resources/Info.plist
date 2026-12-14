@@ -39,6 +39,12 @@
 	</array>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>读取相册里的照片，通过局域网直接推到你电脑的屏幕上。照片不会上传到互联网；电脑端只临时缓存最近 80 张，关掉看板页面就会自动清空。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>把电脑发到手机上的图片存进相册，方便你直接在「照片」里看。</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>用来扫描电脑上显示的二维码，自动填好电脑地址。</string>
 	<key>NSLocalNetworkUsageDescription</key>

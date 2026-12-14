@@ -5,6 +5,7 @@ struct ContentView: View {
     @EnvironmentObject private var engine: SyncEngine
     @State private var showSettings = false
     @State private var askedForSettings = false
+    @State private var tab = 0
 
     var body: some View {
         ZStack {
@@ -12,10 +13,15 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     header
-                    if !engine.canReadPhotos { permissionCard }
-                    statusCard
-                    autoSyncCard
-                    if !engine.recent.isEmpty { recentCard }
+                    tabBar
+                    if tab == 0 {
+                        if !engine.canReadPhotos { permissionCard }
+                        statusCard
+                        autoSyncCard
+                        if !engine.recent.isEmpty { recentCard }
+                    } else {
+                        InboxView()
+                    }
                     footnote
                 }
                 .padding(.horizontal, 22)
@@ -34,6 +40,45 @@ struct ContentView: View {
             askedForSettings = true
             if engine.serverText.isEmpty { showSettings = true }
         }
+    }
+
+    // MARK: - Tabs
+
+    private var tabBar: some View {
+        HStack(spacing: 6) {
+            tabButton(title: "发送照片", icon: "arrow.up.circle.fill", index: 0)
+            tabButton(title: "接收文件", icon: "arrow.down.circle.fill", index: 1)
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.05))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Theme.line, lineWidth: 1)
+                )
+        )
+    }
+
+    private func tabButton(title: String, icon: String, index: Int) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.16)) { tab = index }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(tab == index ? Theme.text : Theme.dim)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(tab == index ? Color.white.opacity(0.1) : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Pieces
@@ -287,7 +332,7 @@ struct ContentView: View {
             Image(systemName: "lock.shield.fill")
                 .font(.system(size: 10))
                 .foregroundStyle(Theme.ok)
-            Text("只走局域网 · 电脑端只留最近 80 张，关掉看板即清空缓存")
+            Text("只走局域网 · 照片最多留最近 80 张，关掉看板即清空 · 文件互传 7 天自动清理")
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.dim)
         }
