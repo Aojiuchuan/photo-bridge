@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>照片桥 · 互传</title>
+<meta name="theme-color" content="#07080b" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<link rel="icon" href="/icon-192.png" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<link rel="stylesheet" href="/transfer.css" />
+</head>
+<body>
+
+<header class="bar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <div class="brand-text">
+      <h1>照片桥 · 互传</h1>
+      <p id="host">连接中…</p>
+    </div>
+  </div>
+  <span class="conn" id="conn" data-state="connecting"><i></i><b>连接中</b></span>
+</header>
+
+<main>
+  <section class="card">
+    <h2>发到电脑</h2>
+    <p class="hint" id="sendHint">照片、视频、PDF、文档、压缩包都行。选好就开始传，进度在下面。</p>
+    <div class="picks">
+      <button class="pick primary" id="pickPhoto">
+        <span class="ico">🖼</span>
+        <span>照片 / 视频</span>
+      </button>
+      <button class="pick" id="pickFile">
+        <span class="ico">📄</span>
+        <span>任意文件</span>
+      </button>
+    </div>
+    <div class="drop" id="drop">电脑上可以直接把文件拖进来</div>
+    <input id="inputPhoto" type="file" accept="image/*,video/*" multiple hidden />
+    <input id="inputAny" type="file" multiple hidden />
+
+    <div class="prog" id="prog" hidden>
+      <div class="bar"><i id="bar"></i></div>
+      <span id="progText">0%</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="sec-head">
+      <h2>电脑发来的</h2>
+      <button class="mini" id="refresh">刷新</button>
+    </div>
+    <ul class="files" id="list"></ul>
+    <p class="empty" id="empty" hidden>还没有。在电脑看板点右上角「互传」，把文件发过来。</p>
+    <p class="hint" id="footHint">文件存在电脑上，会自动清理。</p>
+  </section>
+</main>
+
+<div class="viewer" id="viewer" hidden>
+  <button class="vclose" id="vclose" aria-label="关闭">×</button>
+  <img id="vimg" alt="" />
+  <div class="vfoot">
+    <span class="vname" id="vname"></span>
+    <div class="vacts">
+      <button class="mini" id="vsave">保存到相册</button>
+      <a class="mini" id="vdl" download>下载</a>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="/transfer.js" type="module"></script>
+</body>
+</html>

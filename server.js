@@ -8,17 +8,22 @@
 import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
-import { createReadStream } from 'node:fs';
-import { readFile, stat, rm, mkdir } from 'node:fs/promises';
+import crypto from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { readFile, stat, unlink } from 'node:fs/promises';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { PhotoStore, meta } from './lib/store.js';
+import { TransferStore, meta as fileMeta } from './lib/transfer.js';
 import { makeIcon } from './lib/png.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const MAX_UPLOAD = 80 * 1024 * 1024;
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 const argv = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -46,10 +51,30 @@ function defaultCacheDir() {
 const CACHE_DIR = path.resolve(process.env.PHOTO_BRIDGE_CACHE ?? arg('cache-dir', defaultCacheDir()));
 const CLEAR_DELAY = num(process.env.CLEAR_DELAY ?? arg('clear-delay', 8000), 8000);
 
+/** 互传目录：和照片缓存分开，看板关掉也不动它，重启后还在。 */
+function defaultTransferDir() {
+  const base =
+    process.env.LOCALAPPDATA ||
+    process.env.XDG_CACHE_HOME ||
+    path.join(os.homedir(), '.cache');
+  return path.join(base, 'PhotoBridge', 'transfer');
+}
+
+const TRANSFER_DIR = path.resolve(process.env.PHOTO_BRIDGE_TRANSFER ?? arg('transfer-dir', defaultTransferDir()));
+const MAX_FILE = num(process.env.MAX_FILE ?? arg('max-file', 2 * 1024 ** 3), 2 * 1024 ** 3);
+const TRANSFER_TTL_HOURS = num(process.env.TRANSFER_TTL_HOURS ?? arg('transfer-ttl', 168), 168);
+
 const store = new PhotoStore({
   dir: CACHE_DIR,
   maxItems: num(process.env.MAX_ITEMS ?? arg('max-items', 80), 80),
   maxBytes: num(process.env.MAX_BYTES ?? arg('max-bytes', 800 * 1024 * 1024), 800 * 1024 * 1024),
+});
+
+const transfer = new TransferStore({
+  dir: TRANSFER_DIR,
+  maxItems: num(process.env.TRANSFER_MAX_ITEMS ?? arg('transfer-max-items', 500), 500),
+  maxBytes: num(process.env.TRANSFER_MAX_BYTES ?? arg('transfer-max-bytes', 4 * 1024 ** 3), 4 * 1024 ** 3),
+  ttlMs: TRANSFER_TTL_HOURS * 3600 * 1000,
 });
 
 /* ------------------------------------------------------------------ network */
@@ -87,6 +112,20 @@ function broadcast(event, data) {
 }
 
 const viewerCount = () => viewers.size;
+
+/* 互传有自己的推送通道：手机页面/互传面板不占用「看板在线」名额，否则照片缓存永远清不掉 */
+const fileWatchers = new Set();
+
+function broadcastFile(event, data) {
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of fileWatchers) {
+    try {
+      res.write(payload);
+    } catch {
+      fileWatchers.delete(res);
+    }
+  }
+}
 
 let wipeTimer = null;
 let watched = false; // 这一轮缓存是否被看板看过（决定僵尸连接能不能被兜底清掉）
@@ -294,6 +333,103 @@ async function handleUpload(req, res, url) {
   });
 }
 
+/* ------------------------------------------------------------ file transfer */
+
+const unlinkQuiet = (file) => unlink(file).catch(() => {});
+
+function contentDisposition(kind, name) {
+  const ascii = String(name)
+    .replace(/[^\x20-\x7e]/g, '_')
+    .replace(/["\\]/g, '_');
+  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
+
+/**
+ * 任意文件上传（电脑 → 手机、手机 → 电脑共用）。
+ * 原始 body 直接流式落盘，不整块读进内存，所以能传几百 MB 的视频。
+ */
+async function handleSend(req, res, url) {
+  const q = url.searchParams;
+  const from = q.get('from') === 'phone' ? 'phone' : 'pc';
+  const name = (q.get('name') || '').trim();
+  let mime = String(q.get('type') || req.headers['content-type'] || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (!mime) mime = 'application/octet-stream';
+
+  const declared = Number(req.headers['content-length'] || 0);
+  if (declared && declared > MAX_FILE) {
+    // 先把请求体抽干再答复，否则客户端还在写，会看到连接被重置而不是 413
+    req.resume();
+    res.setHeader('Connection', 'close');
+    return text(res, 413, `文件太大（上限 ${Math.round(MAX_FILE / 1024 / 1024)} MB）`);
+  }
+
+  const tmpPath = transfer.incomingPath();
+  const hash = crypto.createHash('sha1');
+  let size = 0;
+
+  const out = createWriteStream(tmpPath);
+  const meter = new Transform({
+    transform(chunk, _enc, cb) {
+      size += chunk.length;
+      if (size > MAX_FILE) {
+        cb(Object.assign(new Error('file too large'), { status: 413 }));
+        return;
+      }
+      hash.update(chunk);
+      cb(null, chunk);
+    },
+  });
+
+  try {
+    await pipeline(req, meter, out);
+  } catch (err) {
+    out.destroy();
+    await unlinkQuiet(tmpPath);
+    const tooBig = err?.status === 413;
+    if (!res.headersSent) {
+      text(res, tooBig ? 413 : 400, tooBig ? '文件太大，已被拒绝' : '传输中断，文件没有保存');
+    }
+    if (tooBig && !req.destroyed) {
+      // 响应写完后掐断连接，别让对方继续白传
+      res.on('finish', () => {
+        if (!req.destroyed) req.destroy();
+      });
+    }
+    return;
+  }
+
+  if (!size) {
+    await unlinkQuiet(tmpPath);
+    return text(res, 400, '没有收到文件内容');
+  }
+
+  const result = await transfer.commit({ tmpPath, name, mime, from, size, hash: hash.digest('hex') });
+  if (!result.duplicate) {
+    broadcastFile('file-add', fileMeta(result.record));
+    if (result.evicted.length) broadcastFile('file-remove', { ids: result.evicted });
+    console.log(
+      `  ⇄ ${from === 'phone' ? '手机→电脑' : '电脑→手机'}  ${result.record.name}  ${(size / 1024 / 1024).toFixed(2)} MB  (${transfer.items.size} 个 / ${(transfer.bytes / 1024 / 1024).toFixed(1)} MB)`
+    );
+  }
+  return json(res, 200, { ok: true, duplicate: result.duplicate, item: fileMeta(result.record), evicted: result.evicted });
+}
+
+/** 在资源管理器里打开互传目录（Windows）。 */
+function openFolder(dir) {
+  if (process.platform !== 'win32') return false;
+  if (process.env.PHOTO_BRIDGE_NO_SHELL === '1') return true; // 测试用：只验证接口
+  try {
+    const child = spawn('explorer.exe', [dir], { detached: true, stdio: 'ignore' });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /* ------------------------------------------------------------------ static */
 
 async function serveStatic(req, res, url) {
@@ -384,6 +520,9 @@ const server = http.createServer(async (req, res) => {
         startedAt: store.startedAt,
         cacheDir: store.dir,
         clearDelay: CLEAR_DELAY,
+        files: transfer.stats(),
+        transferUrl: `http://${ip}:${activePort}/t`,
+        maxFile: MAX_FILE,
       });
     }
 
@@ -436,6 +575,100 @@ const server = http.createServer(async (req, res) => {
       return await handleUpload(req, res, url);
     }
 
+    /* ---- 互传：实时通道（不占用看板名额） ---- */
+    if (url.pathname === '/api/file-events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      res.write(`retry: 2000\n\n`);
+      res.write(`event: snapshot\ndata: ${JSON.stringify({ items: transfer.list(), stats: transfer.stats() })}\n\n`);
+      fileWatchers.add(res);
+      res.socket?.setKeepAlive(true, 10_000);
+
+      const beat = setInterval(() => {
+        if (res.destroyed || res.writableEnded) {
+          clearInterval(beat);
+          fileWatchers.delete(res);
+          return;
+        }
+        try {
+          res.write(`: ping ${Date.now()}\n\n`);
+        } catch {
+          clearInterval(beat);
+          fileWatchers.delete(res);
+        }
+      }, 25000);
+
+      req.on('close', () => {
+        clearInterval(beat);
+        fileWatchers.delete(res);
+      });
+      return;
+    }
+
+    /* ---- 互传：上传（两边共用） ---- */
+    if (url.pathname === '/api/send' && (method === 'POST' || method === 'PUT')) {
+      return await handleSend(req, res, url);
+    }
+
+    /* ---- 互传：列表 / 清空 ---- */
+    if (url.pathname === '/api/files' && method === 'GET') {
+      const from = url.searchParams.get('from');
+      return json(res, 200, {
+        ok: true,
+        items: transfer.list({ from: from === 'pc' || from === 'phone' ? from : null }),
+        stats: transfer.stats(),
+        ttlHours: TRANSFER_TTL_HOURS,
+      });
+    }
+
+    if (url.pathname === '/api/files' && method === 'DELETE') {
+      const from = url.searchParams.get('from');
+      const ids = await transfer.clear({ from: from === 'pc' || from === 'phone' ? from : null });
+      if (ids.length) broadcastFile('file-remove', { ids });
+      return json(res, 200, { ok: true, removed: ids });
+    }
+
+    /* ---- 互传：单个文件 预览 / 下载 / 删除 ---- */
+    const fileMatch = /^\/api\/files\/([\w-]+)(\/dl)?$/.exec(url.pathname);
+    if (fileMatch) {
+      const rec = transfer.get(fileMatch[1]);
+      if (!rec) return text(res, 404, '文件已不在互传列表里（可能过期或被删）');
+
+      if (method === 'DELETE' && !fileMatch[2]) {
+        await transfer.remove(rec.id);
+        broadcastFile('file-remove', { ids: [rec.id] });
+        return json(res, 200, { ok: true });
+      }
+
+      const info = await stat(rec.file).catch(() => null);
+      if (!info) return text(res, 404, '文件已经不在了');
+
+      const inline = !fileMatch[2] && /^(image|video|audio|text|application\/pdf)/.test(rec.mime);
+      res.writeHead(200, {
+        'Content-Type': rec.mime,
+        'Content-Length': info.size,
+        'Cache-Control': 'no-store',
+        'Content-Disposition': contentDisposition(inline ? 'inline' : 'attachment', rec.name),
+        'Accept-Ranges': 'none',
+        'X-File-Name': encodeURIComponent(rec.name),
+      });
+      if (method === 'HEAD') return res.end();
+
+      const stream = createReadStream(rec.file);
+      stream.on('error', () => res.destroy());
+      return stream.pipe(res);
+    }
+
+    /* ---- 互传：打开所在文件夹（Windows） ---- */
+    if (url.pathname === '/api/open-folder' && method === 'POST') {
+      if (!openFolder(transfer.dir)) return text(res, 400, '这个系统不支持自动打开文件夹');
+      return json(res, 200, { ok: true, dir: transfer.dir });
+    }
+
     /* ---- qr / icons ---- */
     if (url.pathname === '/api/qr.png') {
       const target = url.searchParams.get('text') || `http://${primaryIp()}:${activePort}`;
@@ -466,7 +699,10 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname.startsWith('/api/')) return text(res, 404, 'no such api');
 
-    if (method === 'GET' || method === 'HEAD') return await serveStatic(req, res, url);
+    if (method === 'GET' || method === 'HEAD') {
+      if (url.pathname === '/t' || url.pathname === '/t/') url.pathname = '/transfer.html';
+      return await serveStatic(req, res, url);
+    }
     return text(res, 405, 'method not allowed');
   } catch (err) {
     console.error('  ! ', err);
@@ -476,6 +712,16 @@ const server = http.createServer(async (req, res) => {
 });
 
 await store.init();
+await transfer.init();
+
+// 互传目录的过期清理：一分钟扫一次，过期/超量的连同文件一起删
+setInterval(() => {
+  transfer.sweep().then((ids) => {
+    if (!ids.length) return;
+    broadcastFile('file-remove', { ids });
+    console.log(`  × 互传目录清理了 ${ids.length} 个过期文件`);
+  });
+}, 60_000).unref();
 
 async function banner(port) {
   const ips = lanAddresses();
@@ -492,6 +738,7 @@ async function banner(port) {
   }
   console.log(`  电脑看板   http://localhost:${port}/`);
   console.log(`  iPad App   ${baseUrl}   （在 App 里扫码或手动填这个地址）`);
+  console.log(`  手机互传   ${baseUrl}/t   （手机浏览器打开，双向传照片/文件）`);
   if (ips.length > 1) {
     console.log(`  其它网卡   ${ips.slice(1).map((i) => `http://${i.address}:${port}`).join('  ')}`);
   }
@@ -499,7 +746,9 @@ async function banner(port) {
   console.log(`  缓存目录   ${store.dir}`);
   console.log(`  最多保留   ${store.maxItems} 张（再新的进来，最旧的连同文件一起删掉）`);
   console.log(`  看板全关   ${Math.round(CLEAR_DELAY / 1000)} 秒后自动清空整个缓存目录`);
-  console.log('  按 Ctrl+C 停止 —— 缓存目录一并删除');
+  console.log(`  互传目录   ${transfer.dir}`);
+  console.log(`  互传保留   ${transfer.stats().ttlDays} 天 / 最多 ${transfer.maxItems} 个`);
+  console.log('  按 Ctrl+C 停止 —— 缓存目录一并删除，互传文件保留');
   console.log('');
   try {
     const qr = await QRCode.toString(baseUrl, { type: 'terminal', small: true, errorCorrectionLevel: 'M' });
@@ -541,7 +790,8 @@ startListening(PORT);
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     const cleared = store.clearSync();
-    console.log(`\n  已停止，缓存目录已删除（${cleared} 张）。`);
+    transfer.flushSync();
+    console.log(`\n  已停止，缓存目录已删除（${cleared} 张）；互传文件保留在 ${transfer.dir}`);
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 500).unref();
   });

@@ -1,12 +1,13 @@
 {
   "name": "ipad-photo-bridge",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
-  "description": "iPad → 电脑 局域网照片直传看板（照片只进内存，不落盘）",
+  "description": "局域网照片/文件互传：iPad 拍照自动上电脑看板，手机浏览器还能和电脑双向传任意文件",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/e2e.mjs"
+    "test": "node test/e2e.mjs",
+    "test:transfer": "node test/transfer.mjs"
   },
   "dependencies": {
     "qrcode": "^1.5.4"

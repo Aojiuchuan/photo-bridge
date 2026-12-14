@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#07080b" />
 <link rel="icon" href="/icon-192.png" />
 <link rel="stylesheet" href="/viewer.css" />
+<link rel="stylesheet" href="/panel.css" />
 </head>
 <body>
 
@@ -31,6 +32,7 @@
     <button class="btn" id="btnGrid" title="网格视图 (G)">网格</button>
     <button class="btn" id="btnSlide" title="幻灯片 (Space)">幻灯片</button>
     <button class="btn" id="btnFull" title="全屏 (F)">全屏</button>
+    <button class="btn transfer" id="btnTransfer" title="电脑 ⇄ 手机 互传文件 (T)">互传</button>
     <button class="btn accent" id="btnConnect" title="连接 iPad">连接 iPad</button>
     <button class="btn ghost" id="btnClear" title="清空内存">清空</button>
   </div>
@@ -143,8 +145,64 @@
   </div>
 </div>
 
+<div class="modal" id="transferModal" hidden>
+  <div class="modal-card xwide" role="dialog" aria-modal="true" aria-labelledby="xferTitle">
+    <button class="modal-close" id="btnXferClose" aria-label="关闭">×</button>
+    <h3 id="xferTitle">电脑 ⇄ 手机 互传</h3>
+    <p class="muted">
+      手机浏览器打开下面这个页面（或扫码），两边就能互相发照片和任意文件。不装 App 也能用，Android 一样。
+    </p>
+
+    <div class="xfer-top">
+      <div class="qr-wrap small"><img id="xferQr" alt="互传页面二维码" /></div>
+      <div class="xfer-top-info">
+        <div class="field">
+          <label>手机打开这个页面</label>
+          <button class="url-pill" id="xferPill">
+            <span class="mono" id="xferUrl">…</span><span class="copy">复制</span>
+          </button>
+        </div>
+        <div class="field">
+          <label>发给手机（拖进来或选择，多选也行）</label>
+          <div class="dropzone" id="xferDrop">
+            <span class="dz-main">把文件拖到这里</span>
+            <span class="dz-sub">或 <button class="link" id="xferPick">选择文件</button> · 单文件最大 <b id="xferMaxFile">…</b></span>
+            <input type="file" id="xferInput" multiple hidden />
+          </div>
+        </div>
+        <div class="prog" id="xferProg" hidden>
+          <div class="bar"><i id="xferBar"></i></div>
+          <span id="xferProgText">0%</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="xfer-cols">
+      <section class="xfer-col">
+        <h4>发给手机 <span class="mono muted" id="xferOutCount"></span></h4>
+        <ul class="xfer-list" id="xferOut"></ul>
+        <p class="xfer-empty" id="xferOutEmpty">还没发过。上面选几个文件，手机打开 /t 就能取。</p>
+      </section>
+      <section class="xfer-col">
+        <h4>手机发来的 <span class="mono muted" id="xferInCount"></span></h4>
+        <ul class="xfer-list" id="xferIn"></ul>
+        <p class="xfer-empty" id="xferInEmpty">手机那个页面点「发到电脑」，文件会出现在这里。</p>
+      </section>
+    </div>
+
+    <div class="xfer-foot">
+      <span class="muted small" id="xferStats">…</span>
+      <div class="xfer-foot-btns">
+        <button class="btn" id="xferOpenDir">打开文件夹</button>
+        <button class="btn ghost" id="xferClear">全部清空</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="/viewer.js" type="module"></script>
+<script src="/panel.js" type="module"></script>
 </body>
 </html>
