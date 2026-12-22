@@ -1,0 +1,3 @@
+/* 主屏幕上显示的中文名；Info.plist 里的 CFBundleDisplayName 保持 ASCII，
+   否则 SideStore / AltStore 注册 App ID 时 appIdName 会报 invalid value。 */
+"CFBundleDisplayName" = "照片桥";

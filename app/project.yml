@@ -8,8 +8,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "1.1.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "1.1.1"
+    CURRENT_PROJECT_VERSION: "3"
     SWIFT_VERSION: "5.9"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -24,6 +24,7 @@ targets:
     sources:
       - path: PhotoBridge/Sources
       - path: PhotoBridge/Resources/Assets.xcassets
+      - path: PhotoBridge/Resources/zh-Hans.lproj
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.aojiuchuan.photobridge
