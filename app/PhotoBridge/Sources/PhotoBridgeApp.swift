@@ -28,6 +28,14 @@ struct PhotoBridgeApp: App {
                         stopReceiveLoop()
                     }
                 }
+                .onChange(of: inbox.autoReceive) { enabled in
+                    if enabled, scenePhase == .active {
+                        Task { await receiveIfNeeded() }
+                        startReceiveLoop()
+                    } else if !enabled {
+                        stopReceiveLoop()
+                    }
+                }
                 .onDisappear {
                     stopReceiveLoop()
                 }
@@ -45,21 +53,23 @@ struct PhotoBridgeApp: App {
 
     /// 切回前台：同样顺手收一遍（开关在「接收文件」页里）。
     @MainActor
-    private func receiveIfNeeded() async {
+    private func receiveIfNeeded(quiet: Bool = false) async {
         guard inbox.autoReceive else { return }
-        await inbox.check(base: engine.serverURL)
+        await inbox.check(base: engine.serverURL, quiet: quiet)
     }
 
     /// App 停留在前台时也要能收到电脑发来的文件：每 3 秒检查一次，
-    /// 退到后台或页面消失就取消，省电也不做无用请求。
+    /// 退到后台、页面消失或关掉自动收取就取消，省电也不做无用请求。
     @MainActor
     private func startReceiveLoop() {
         receiveLoop?.cancel()
+        receiveLoop = nil
+        guard scenePhase == .active, inbox.autoReceive else { return }
         receiveLoop = Task { @MainActor in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 if Task.isCancelled { break }
-                await receiveIfNeeded()
+                await receiveIfNeeded(quiet: true)
             }
         }
     }

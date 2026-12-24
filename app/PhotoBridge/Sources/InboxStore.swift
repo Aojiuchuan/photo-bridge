@@ -52,6 +52,7 @@ final class InboxStore: ObservableObject {
     private let client = TransferClient()
     private let defaults = UserDefaults.standard
     private var receivedIDs: Set<String>
+    private var busy = false
 
     init() {
         let store = UserDefaults.standard
@@ -80,27 +81,35 @@ final class InboxStore: ObservableObject {
 
     // MARK: - 收（电脑 → 手机）
 
-    func check(base: URL?) async {
-        guard !isChecking else { return }
+    /// - Parameter quiet: 后台定时轮询时为 true，不刷新「没有新文件」之类的提示，避免每几秒闪一下。
+    func check(base: URL?, quiet: Bool = false) async {
+        guard !busy else { return }
         guard let base else {
-            hint = "先填上电脑地址（右上角齿轮）"
+            if !quiet { hint = "先填上电脑地址（右上角齿轮）" }
             return
         }
 
-        isChecking = true
-        defer { isChecking = false }
-        downloadedThisRun = 0
+        busy = true
+        if !quiet { isChecking = true }
+        defer {
+            busy = false
+            if !quiet { isChecking = false }
+        }
+        if !quiet { downloadedThisRun = 0 }
 
         do {
             let remote = try await client.list(base: base)
             let fresh = remote.filter { !receivedIDs.contains($0.id) }
             guard !fresh.isEmpty else {
                 lastCheck = Date()
-                defaults.set(lastCheck, forKey: Keys.lastCheck)
-                hint = remote.isEmpty ? "电脑那边暂时没有新文件" : "没有新的，已经全收下了"
+                if !quiet {
+                    defaults.set(lastCheck, forKey: Keys.lastCheck)
+                    hint = remote.isEmpty ? "电脑那边暂时没有新文件" : "没有新的，已经全收下了"
+                }
                 return
             }
 
+            downloadedThisRun = 0
             for file in fresh {
                 do {
                     let url = try await client.download(file, base: base, folder: folder)
