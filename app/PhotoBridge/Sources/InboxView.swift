@@ -50,7 +50,7 @@ struct InboxView: View {
                 }
             }
 
-            Text("电脑看板点「互传」把文件发过来；打开这个 App、或切回前台就会自动收下来。")
+            Text("电脑上右键文件「发送到手机」，或看板点「互传」发过来；App 开着时会自动收下来，切回前台也会再检查一遍。")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.dim)
                 .fixedSize(horizontal: false, vertical: true)
@@ -92,10 +92,10 @@ struct InboxView: View {
         VStack(alignment: .leading, spacing: 14) {
             Toggle(isOn: $inbox.autoReceive) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("打开 App 自动收取")
+                    Text("App 开着就自动收取")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Theme.text)
-                    Text("每次启动、切回前台时拉一遍电脑上新发的文件")
+                    Text("App 在前台时每隔几秒检查一次，切回前台也会立刻拉一遍电脑上新发的文件")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.dim)
                         .fixedSize(horizontal: false, vertical: true)

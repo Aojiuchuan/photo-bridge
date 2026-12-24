@@ -6,6 +6,7 @@ struct PhotoBridgeApp: App {
     @StateObject private var engine = SyncEngine()
     @StateObject private var inbox = InboxStore()
     @Environment(\.scenePhase) private var scenePhase
+    @State private var receiveLoop: Task<Void, Never>?
 
     var body: some Scene {
         WindowGroup {
@@ -16,12 +17,19 @@ struct PhotoBridgeApp: App {
                 .tint(Theme.accent)
                 .task {
                     await startUp()
+                    startReceiveLoop()
                 }
                 .onChange(of: scenePhase) { phase in
                     engine.handleScenePhase(phase)
                     if phase == .active {
                         Task { await receiveIfNeeded() }
+                        startReceiveLoop()
+                    } else {
+                        stopReceiveLoop()
                     }
+                }
+                .onDisappear {
+                    stopReceiveLoop()
                 }
         }
     }
@@ -40,5 +48,25 @@ struct PhotoBridgeApp: App {
     private func receiveIfNeeded() async {
         guard inbox.autoReceive else { return }
         await inbox.check(base: engine.serverURL)
+    }
+
+    /// App 停留在前台时也要能收到电脑发来的文件：每 3 秒检查一次，
+    /// 退到后台或页面消失就取消，省电也不做无用请求。
+    @MainActor
+    private func startReceiveLoop() {
+        receiveLoop?.cancel()
+        receiveLoop = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if Task.isCancelled { break }
+                await receiveIfNeeded()
+            }
+        }
+    }
+
+    @MainActor
+    private func stopReceiveLoop() {
+        receiveLoop?.cancel()
+        receiveLoop = nil
     }
 }
